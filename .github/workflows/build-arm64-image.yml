@@ -1,7 +1,8 @@
 # Isko apne repo me purani file ki jagah daalo:  .github/workflows/build-arm64-image.yml
-# Aur repo me folder "mdm-patch" bhi hona chahiye (apply.py + web/ ki 3 files).
-# Ye upstream ka code (ek fixed version) utha ke speed limit + naya page jodta hai,
-# phir arm64 image banata hai.
+# Aur repo me folder "mdm-patch" bhi hona chahiye (apply.py, password.rs, drive.rs, selfupdate.rs,
+# mdm-entry.sh aur web/ ki 4 files).
+# Ye upstream ka code (ek fixed version) utha ke apne changes jodta hai, arm64 image banata hai,
+# aur uska program ek "release" me rakhta hai (page ke Help me "Update now" wahin se leta hai).
 name: Build arm64 image
 
 on:
@@ -12,7 +13,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 # Only the newest commit's build is kept: an older build that finishes later would put its old
@@ -38,7 +39,9 @@ jobs:
           ref: 7b4766f5c7f00a5a50a33cdcbcce3271ce852ea3
           path: upstream
 
-      - name: Add speed limit and the new page
+      - name: Add my changes (the build number is this run's number)
+        env:
+          BUILD_ID: ${{ github.run_number }}
         run: python3 patch/mdm-patch/apply.py upstream
 
       - name: Image name (lowercase)
@@ -57,4 +60,24 @@ jobs:
           context: ./upstream
           platforms: linux/arm64
           push: true
-          tags: ${{ env.IMAGE }}:latest
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:build-${{ github.run_number }}
+
+      - name: Publish the program (the page's Help, Update now, takes it from here)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -e
+          docker pull "$IMAGE:build-$BUILD"
+          id=$(docker create "$IMAGE:build-$BUILD")
+          docker cp "$id:/usr/local/bin/misterdownloadmanager" misterdownloadmanager-linux-arm64
+          docker rm "$id"
+          sha256sum misterdownloadmanager-linux-arm64 | cut -d' ' -f1 > misterdownloadmanager-linux-arm64.sha256
+          gh release create "build-$BUILD" \
+            misterdownloadmanager-linux-arm64 misterdownloadmanager-linux-arm64.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Build $BUILD" \
+            --notes "Mister Download Manager, build $BUILD." \
+            --latest
