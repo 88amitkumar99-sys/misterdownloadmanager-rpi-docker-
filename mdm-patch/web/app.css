@@ -320,3 +320,25 @@ dialog.sheet {
   font-size: 13px; text-decoration: underline; cursor: pointer; margin-top: 8px;
 }
 .linkbtn:hover { background: transparent; }
+
+/* settings sheets, a list of choices, the info of a download */
+.menulist { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 16px; }
+.menulist button { justify-content: flex-start; min-height: 48px; font-size: 15px; }
+.presets.two { grid-template-columns: repeat(2, 1fr); }
+.info-btn { min-height: 0; min-width: 0; width: 28px; height: 28px; padding: 0; border: none; border-radius: 50%; color: var(--muted); flex: none; }
+.info-btn:hover { color: var(--accent); background: transparent; }
+.info-btn .ico { width: 18px; height: 18px; }
+.info { margin: 0 0 14px; display: grid; grid-template-columns: max-content 1fr; gap: 8px 14px; font-size: 14px; }
+.info dt { color: var(--muted); }
+.info dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.info dd .linkbtn { margin: 0 0 0 8px; font-size: 12px; }
+.info .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; font-size: 12px; }
+@media (max-width: 480px) { .info { grid-template-columns: 1fr; gap: 2px; } .info dt { margin-top: 8px; } }
+/* a finished download whose file was deleted */
+.item.gone { opacity: 0.55; }
+.item[data-run="gone"] { border-inline-start-color: var(--muted); }
+#help-bar { margin: 4px 0 14px; }
+.top .info-btn { margin-inline-start: 2px; }
+/* the name takes the room, so the state and the info icon sit at the right */
+.top { align-items: center; }
+.top .name { flex: 1; }

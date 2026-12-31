@@ -272,6 +272,7 @@ function render() {
   setText($('summary'), parts.join(' · '));
   setTitle(running && d.speed > 0 ? '\u2193 ' + speed(d.speed) : null);
   sched = new Map((d.scheduled || []).map(([id, at]) => [id, at]));
+  $('drive-banner').hidden = !(d.need_drive && d.drive_ok === false);
   const lim = d.limit_kb || 0;
   setText($('limit-label'), limitLabel(lim));
   $('limit-btn').classList.toggle('on', lim > 0);
@@ -304,6 +305,7 @@ function render() {
       li.querySelector('.remove').addEventListener('click', () => askRemove(li.dataset.id));
       li.querySelector('.limit').addEventListener('click', () => openLimit(li.dataset.id));
       li.querySelector('.sched-btn').addEventListener('click', () => openItemSchedule(li.dataset.id));
+      li.querySelector('.info-btn').addEventListener('click', (ev) => { ev.stopPropagation(); openInfo(li.dataset.id); });
       li.querySelector('.newlink').addEventListener('click', () => openRelink(li.dataset.id));
       const box = li.querySelector('.pick');
       box.addEventListener('change', () => {
@@ -336,13 +338,16 @@ function fillRow(li, x) {
   // A download that waits for its time says so.
   const waits = sched.has(x.id) && x.status !== 'Downloading' && x.status !== 'Complete';
   const later = waits && sched.get(x.id) >= LATER;
+  // A finished download whose file was deleted from the drive is shown light, and says so.
+  const gone = x.status === 'Complete' && x.exists === false;
+  li.classList.toggle('gone', gone);
   // The line on the card's left: green it goes, yellow it waits, red it is stopped.
-  const run = x.status === 'Downloading' ? 'on' : x.status === 'Complete' ? 'done' : (waits || x.status === 'Queued') ? 'wait' : 'off';
+  const run = gone ? 'gone' : x.status === 'Downloading' ? 'on' : x.status === 'Complete' ? 'done' : (waits || x.status === 'Queued') ? 'wait' : 'off';
   if (li.dataset.run !== run) li.dataset.run = run;
   // Every byte is in: the file is being written out and named; not "Downloading" any more.
   const finishing = !!x.finishing && x.status === 'Downloading';
-  setText(state, later ? T('Later download') : waits ? T('Scheduled') : finishing ? T('Finishing...') : T(STATUS[x.status] || x.status));
-  state.className = 'state s-' + (waits ? 'scheduled' : finishing ? 'finishing' : x.status.toLowerCase());
+  setText(state, later ? T('Later download') : waits ? T('Scheduled') : gone ? T('File not found') : finishing ? T('Finishing...') : T(STATUS[x.status] || x.status));
+  state.className = 'state s-' + (waits ? 'scheduled' : gone ? 'stopped' : finishing ? 'finishing' : x.status.toLowerCase());
   const when = li.querySelector('.sched');
   when.hidden = !waits || later;
   if (waits && !later) setText(when, F('Starts {time}', { time: timeText(sched.get(x.id)) }));
@@ -563,7 +568,8 @@ $('add').addEventListener('submit', async (ev) => {
     chosenFile = null;
     $('file-name').hidden = true;
   } catch (e) {
-    if (e.code === 'unsupported') toast(T('MDM cannot download this address.'), true);
+    if (e.code === 'no-drive') { $('add-dialog').close(); $('nodrive-dialog').showModal(); }
+    else if (e.code === 'unsupported') toast(T('MDM cannot download this address.'), true);
     else if (e.code === 'not-a-torrent') toast(T('This is not a torrent file.'), true);
     else if (e.code !== 'not-paired') toast(T('MDM could not add it.'), true);
   } finally {
@@ -593,7 +599,12 @@ $('paste').addEventListener('click', async () => {
   }
 });
 
-$('add-open').addEventListener('click', () => { $('add-dialog').showModal(); $('url').focus(); });
+$('add-open').addEventListener('click', () => {
+  // No drive: say so before anything is typed.
+  if (data && data.need_drive && data.drive_ok === false) { $('nodrive-dialog').showModal(); return; }
+  $('add-dialog').showModal();
+  $('url').focus();
+});
 $('add-close').addEventListener('click', () => $('add-dialog').close());
 $('limit-close').addEventListener('click', () => $('limit-dialog').close());
 
@@ -701,7 +712,8 @@ $('folder-use').addEventListener('click', async () => {
     $('folder-dialog').close();
     toast(F('Downloads now go to {folder}', { folder: path }));
   } catch (e) {
-    if (e.code === 'folder-not-writable') err.textContent = T('MDM cannot write in this folder.');
+    if (e.code === 'folder-not-on-drive') err.textContent = T('This folder is not on a drive (it would be on the SD card). Choose a folder on the USB drive, or turn off "Only download to a drive".');
+    else if (e.code === 'folder-not-writable') err.textContent = T('MDM cannot write in this folder.');
     else if (e.code === 'bad-folder') err.textContent = T('Type a full path, like /downloads/Movies.');
     else if (e.code !== 'not-paired') err.textContent = T('MDM could not do it.');
   }
@@ -914,6 +926,187 @@ $('rl-ok').addEventListener('click', async () => {
   }
   refresh();
 });
+
+// ---- Settings: Download config and Help --------------------------------------------------------
+
+$('settings-open').addEventListener('click', () => $('settings-dialog').showModal());
+$('settings-close').addEventListener('click', () => $('settings-dialog').close());
+closeOnBackdrop($('settings-dialog'));
+$('cfg-open').addEventListener('click', () => { $('settings-dialog').close(); $('cfg-dialog').showModal(); });
+$('cfg-close').addEventListener('click', () => $('cfg-dialog').close());
+closeOnBackdrop($('cfg-dialog'));
+// A choice of Download config opens a sheet of its own: this one is closed first.
+$('cfg-dialog').addEventListener('click', (ev) => {
+  if (ev.target.closest('button[data-sub]')) $('cfg-dialog').close();
+}, true);
+$('nodrive-close').addEventListener('click', () => $('nodrive-dialog').close());
+closeOnBackdrop($('nodrive-dialog'));
+
+// ---- Only download to a drive --------------------------------------------------------------
+
+function openDrive() {
+  const on = !data || data.need_drive !== false;
+  setText($('drive-state'), !data || data.drive_ok == null ? '' : data.drive_ok ? T('The drive is connected.') : T('The drive is not connected now.'));
+  const box = $('drive-presets');
+  box.textContent = '';
+  for (const [value, label] of [[true, T('On')], [false, T('Off')]]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.setAttribute('aria-pressed', String(value === on));
+    b.addEventListener('click', () => setDrive(value));
+    box.append(b);
+  }
+  $('drive-dialog').showModal();
+}
+
+async function setDrive(on) {
+  try {
+    await api('drive', { json: { on } });
+    $('drive-dialog').close();
+    toast(on ? T('Downloads only go to a drive.') : T('Downloads may go anywhere.'));
+  } catch (e) {
+    if (e.code !== 'not-paired') toast(T('MDM could not do it.'), true);
+  }
+  refresh();
+}
+
+$('drive-open').addEventListener('click', openDrive);
+$('drive-close').addEventListener('click', () => $('drive-dialog').close());
+closeOnBackdrop($('drive-dialog'));
+
+// ---- Help: the version, and Update now -----------------------------------------------------
+
+let helpFound = false;
+let helpTimer = null;
+
+function helpShow(j) {
+  setText($('help-version'), F('Version {v} \u00b7 build {b}', { v: j.version, b: j.build || '-' }));
+  const phase = j.phase;
+  let msg = '';
+  let label = T('Check update');
+  let busy = false;
+  helpFound = false;
+  if (phase === 'checking') { msg = T('Checking...'); busy = true; }
+  else if (phase === 'current') msg = T('You have the newest version.');
+  else if (phase === 'found') {
+    msg = F('A new version is available: build {b}.', { b: j.latest.build }) + (j.latest.notes ? ' ' + j.latest.notes : '');
+    label = T('Update now');
+    helpFound = true;
+  } else if (phase === 'downloading') { msg = F('Downloading the update... {p}%', { p: j.percent }); busy = true; }
+  else if (phase === 'ready') { msg = T('Updated. The container restarts now: this page comes back in a minute.'); busy = true; }
+  else if (phase === 'error') msg = F('The update did not work: {m}', { m: j.message });
+  if (!j.available && phase !== 'checking') {
+    msg = (msg ? msg + ' ' : '') + T('Update now needs the newest image: update the stack once (Re-pull image). After that it works from this page.');
+  }
+  setText($('help-msg'), msg);
+  setText($('help-action'), label);
+  $('help-action').disabled = busy;
+  $('help-bar').hidden = phase !== 'downloading';
+  $('help-fill').style.width = (phase === 'downloading' ? j.percent : 0) + '%';
+}
+
+async function openHelp() {
+  $('help-dialog').showModal();
+  setText($('help-msg'), '');
+  try { helpShow(await api('about')); }
+  catch (e) { if (e.code !== 'not-paired') setText($('help-msg'), T('MDM could not do it.')); }
+}
+
+// After the program is downloaded the container restarts: wait for the page to answer with the
+// new build, then load it again.
+function waitRestart(build) {
+  const started = Date.now();
+  const tick = async () => {
+    try {
+      const j = await api('about');
+      if (j.build >= build) { toast(F('Updated to build {b}.', { b: j.build })); location.reload(); return; }
+    } catch (e) { /* the container is restarting */ }
+    if (Date.now() - started > 180000) { setText($('help-msg'), T('The restart takes long. Check the container in Portainer.')); return; }
+    setTimeout(tick, 2500);
+  };
+  setTimeout(tick, 4000);
+}
+
+function helpPoll() {
+  clearInterval(helpTimer);
+  helpTimer = setInterval(async () => {
+    try {
+      const j = await api('update/status');
+      helpShow(j);
+      if (j.phase === 'ready') { clearInterval(helpTimer); waitRestart(j.latest ? j.latest.build : 0); }
+      else if (!['checking', 'downloading'].includes(j.phase)) clearInterval(helpTimer);
+    } catch (e) { /* the next tick tries again */ }
+  }, 1000);
+}
+
+$('help-open').addEventListener('click', () => { $('settings-dialog').close(); openHelp(); });
+$('help-close').addEventListener('click', () => { clearInterval(helpTimer); $('help-dialog').close(); });
+closeOnBackdrop($('help-dialog'));
+$('help-action').addEventListener('click', async () => {
+  try {
+    helpShow(await api(helpFound ? 'update/apply' : 'update/check', { post: true }));
+    helpPoll();
+  } catch (e) {
+    if (e.code !== 'not-paired') setText($('help-msg'), T('MDM could not do it.'));
+  }
+});
+
+// ---- the info of a download ----------------------------------------------------------------
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast(T('Copied.')); }
+  catch (e) { toast(T('The browser did not allow copying. Select the text and copy it.'), true); }
+}
+
+function openInfo(id) {
+  const x = byId(id);
+  if (!x) return;
+  const rows = [];
+  const add = (key, value, copy, mono) => {
+    if (value === undefined || value === null || value === '') return;
+    rows.push([key, String(value), !!copy, !!mono]);
+  };
+  const done = x.status === 'Complete';
+  const folder = x.path ? x.path.replace(/[\\/][^\\/]*$/, '') || '/' : '';
+  add(T('File name'), x.file, true);
+  add(T('File size'), x.size != null ? size(x.size) : T('unknown'));
+  add(T('Downloaded'), size(x.downloaded) + (x.size ? ' (' + num(Math.min(100, (100 * x.downloaded) / x.size), 1) + '%)' : ''));
+  add(T('Status'), x.status === 'Complete' && x.exists === false ? T('File not found') : T(STATUS[x.status] || x.status));
+  if (!x.kind && !done) add(T('Resume'), x.resumable === true ? T('Resume supported') : x.resumable === false ? T('No resume supported') : T('Checking resume support...'));
+  add(T('Address'), x.url, true, true);
+  add(T('Download folder'), folder, true, true);
+  add(T('Full path'), x.path, true, true);
+  add(T('Category'), x.category);
+  add(T('Added'), x.added);
+  if (x.finished) add(T('Finished'), timeText(x.finished));
+  if (x.limit_kb) add(T('Speed limit'), limitLabel(x.limit_kb));
+  add(T('Error'), x.error);
+  const list = $('info-list');
+  list.textContent = '';
+  for (const [key, value, copy, mono] of rows) {
+    const dt = document.createElement('dt');
+    dt.textContent = key;
+    const dd = document.createElement('dd');
+    const span = document.createElement('span');
+    span.textContent = value;
+    if (mono) span.className = 'mono';
+    dd.append(span);
+    if (copy) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'linkbtn';
+      b.textContent = T('Copy');
+      b.addEventListener('click', () => copyText(value));
+      dd.append(b);
+    }
+    list.append(dt, dd);
+  }
+  $('info-dialog').showModal();
+}
+
+$('info-close').addEventListener('click', () => $('info-dialog').close());
+closeOnBackdrop($('info-dialog'));
 
 // ---- the menu ----------------------------------------------------------------------------
 

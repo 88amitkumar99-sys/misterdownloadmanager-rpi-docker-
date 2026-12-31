@@ -25,10 +25,7 @@
   </button>
   <button id="menu" class="icon" type="button" hidden aria-haspopup="true" aria-expanded="false" data-ta="More">&#8942;</button>
   <div id="menu-list" class="popup" role="menu" hidden>
-    <button id="schedule-open" type="button" role="menuitem" data-t="Schedule download"></button>
-    <button id="parallel-open" type="button" role="menuitem" data-t="Downloads at a time"></button>
-    <button id="conn-open" type="button" role="menuitem" data-t="Connections (speed)"></button>
-    <button id="folder-open" type="button" role="menuitem" data-t="Download folder"></button>
+    <button id="settings-open" type="button" role="menuitem" data-t="Settings"></button>
     <button id="forget" type="button" role="menuitem" data-t="Forget this device"></button>
   </div>
 </header>
@@ -52,6 +49,7 @@
   </section>
 
   <section id="main" hidden>
+    <p id="drive-banner" class="banner" role="alert" hidden data-t="The download drive is not connected. Downloads are stopped so the SD card does not fill up. Connect the drive, then press Start all."></p>
     <div class="toolbar">
       <button id="all-btn" class="chip all-chip" type="button" hidden>
         <svg id="all-play" class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
@@ -148,6 +146,81 @@
   </div>
 </dialog>
 
+<dialog id="settings-dialog" class="sheet" aria-labelledby="settings-title">
+  <div class="sheet-body">
+    <h2 id="settings-title" data-t="Settings"></h2>
+    <div class="menulist">
+      <button id="cfg-open" type="button" data-t="Download config"></button>
+      <button id="help-open" type="button" data-t="Help"></button>
+    </div>
+    <div class="actions">
+      <button type="button" id="settings-close" data-t="Close"></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="cfg-dialog" class="sheet" aria-labelledby="cfg-title">
+  <div class="sheet-body">
+    <h2 id="cfg-title" data-t="Download config"></h2>
+    <div class="menulist">
+      <button id="schedule-open" type="button" data-sub data-t="Schedule download"></button>
+      <button id="parallel-open" type="button" data-sub data-t="Downloads at a time"></button>
+      <button id="conn-open" type="button" data-sub data-t="Connections (speed)"></button>
+      <button id="folder-open" type="button" data-sub data-t="Download folder"></button>
+      <button id="drive-open" type="button" data-sub data-t="Only download to a drive"></button>
+    </div>
+    <div class="actions">
+      <button type="button" id="cfg-close" data-t="Close"></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="help-dialog" class="sheet" aria-labelledby="help-title">
+  <div class="sheet-body">
+    <h2 id="help-title" data-t="Help"></h2>
+    <p id="help-version"></p>
+    <p id="help-msg" class="muted"></p>
+    <div id="help-bar" class="bar-track" hidden><div id="help-fill" class="bar-fill"></div></div>
+    <div class="actions">
+      <button type="button" id="help-close" data-t="Close"></button>
+      <button type="button" id="help-action" class="primary"></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="drive-dialog" class="sheet" aria-labelledby="drive-title">
+  <div class="sheet-body">
+    <h2 id="drive-title" data-t="Only download to a drive"></h2>
+    <p class="muted" data-t="When on, downloads only go to a USB drive (or another disk), never to the SD card. With no drive connected they do not start."></p>
+    <div id="drive-state" class="muted"></div>
+    <div id="drive-presets" class="presets two"></div>
+    <div class="actions">
+      <button type="button" id="drive-close" data-t="Close"></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="nodrive-dialog" class="sheet" aria-labelledby="nodrive-title">
+  <div class="sheet-body">
+    <h2 id="nodrive-title" data-t="Drive not found"></h2>
+    <p data-t="The download drive is not connected, so downloads cannot start. Connect the USB drive and try again."></p>
+    <p class="muted" data-t="This protects the SD card from filling up. You can change it in Settings, Download config."></p>
+    <div class="actions">
+      <button type="button" id="nodrive-close" class="primary" data-t="OK"></button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="info-dialog" class="sheet" aria-labelledby="info-title">
+  <div class="sheet-body">
+    <h2 id="info-title" data-t="Download info"></h2>
+    <dl id="info-list" class="info"></dl>
+    <div class="actions">
+      <button type="button" id="info-close" data-t="Close"></button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="relink-dialog" class="sheet" aria-labelledby="rl-title">
   <div class="sheet-body">
     <h2 id="rl-title" data-t="Continue with a new link"></h2>
@@ -232,6 +305,9 @@
       <input class="pick" type="checkbox" data-ta="Select">
       <span class="name" dir="auto"></span>
       <span class="state"></span>
+      <button type="button" class="info-btn" data-ta="Info">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>
+      </button>
     </div>
     <div class="bar-track"><div class="bar-fill"></div></div>
     <div class="line details">
