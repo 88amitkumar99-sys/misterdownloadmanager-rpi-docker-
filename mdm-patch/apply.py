@@ -10,6 +10,7 @@
 Usage: python3 apply.py <path to the upstream checkout>
 Stops with an error if upstream's code is not the one these edits were written for.
 """
+import os
 import pathlib
 import shutil
 import sys
@@ -1064,6 +1065,249 @@ async fn relink(s: S, _: Paired, axum::Json(b): axum::Json<RelinkBody>) -> Respo
 /// The device unpairs itself (the page's Forget this device).
 """,
 )
+
+# ---- Settings: download drive guard, the version and Update now, deleted files -----------------
+edit("crates/app/src/main.rs", "mod headless;\nmod help;\n", "mod drive;\nmod headless;\nmod help;\nmod selfupdate;\n")
+shutil.copyfile(here / "drive.rs", root / "crates/app/src/drive.rs")
+shutil.copyfile(here / "selfupdate.rs", root / "crates/app/src/selfupdate.rs")
+print("copied drive.rs, selfupdate.rs")
+
+edit(
+    "crates/app/src/settings.rs",
+    "    pub scheduled: Vec<(u64, u64)>,\n",
+    "    pub scheduled: Vec<(u64, u64)>,\n"
+    "    /// Downloads only go to a drive (a USB disk), not to the SD card or the container's own\n"
+    "    /// storage: with no drive in, they do not start.\n"
+    "    pub need_drive: bool,\n",
+)
+edit(
+    "crates/app/src/settings.rs",
+    "            scheduled: Vec::new(),\n",
+    "            scheduled: Vec::new(),\n            need_drive: true,\n",
+)
+edit(
+    API,
+    "    pub connections: Option<u32>,\n}",
+    "    pub connections: Option<u32>,\n"
+    "    /// Downloads only go to a drive (not the SD card), and whether the download folder is on one.\n"
+    "    #[serde(default)]\n"
+    "    pub need_drive: Option<bool>,\n"
+    "    #[serde(default)]\n"
+    "    pub drive_ok: Option<bool>,\n"
+    "}",
+)
+edit(
+    API,
+    "            connections: self.connections,\n        })",
+    "            connections: self.connections,\n            need_drive: self.need_drive,\n            drive_ok: self.drive_ok,\n        })",
+)
+edit(
+    APP,
+    "                    connections: Some(self.settings.max_connections),\n                })",
+    "                    connections: Some(self.settings.max_connections),\n"
+    "                    need_drive: Some(self.settings.need_drive),\n"
+    "                    drive_ok: Some(crate::drive::allowed(self.settings.need_drive, &self.downloads)),\n"
+    "                })",
+)
+# the page may see the folder of a download, and whether a finished file is still there
+edit(
+    "crates/app/src/recent.rs",
+    "        path: if remote {\n            String::new()\n        } else {\n            i.dest.to_string_lossy().into_owned()\n        },\n",
+    "        path: i.dest.to_string_lossy().into_owned(),\n",
+)
+edit(
+    APP,
+    "                let downloads = self\n"
+    "                    .items\n"
+    "                    .iter()\n"
+    "                    .map(|i| {\n"
+    "                        let seen = (!cmd.remote).then(|| self.on_disk.last(&i.dest)).flatten();\n"
+    "                        crate::recent::info(i, cmd.remote, seen)\n"
+    "                    })\n"
+    "                    .collect();\n",
+    "                // Whether a finished download's file is still there: looked at on the blocking\n"
+    "                // threads (a drive that was taken out makes them wait) and kept for a while.\n"
+    "                let finished: Vec<&std::path::Path> = self\n"
+    "                    .items\n"
+    "                    .iter()\n"
+    "                    .filter(|i| i.status == Status::Complete)\n"
+    "                    .map(|i| i.dest.as_path())\n"
+    "                    .collect();\n"
+    "                let there = self.on_disk.there_all(&finished, &self.rt);\n"
+    "                let there: std::collections::HashMap<&std::path::Path, Option<bool>> =\n"
+    "                    finished.iter().copied().zip(there).collect();\n"
+    "                let downloads = self\n"
+    "                    .items\n"
+    "                    .iter()\n"
+    "                    .map(|i| {\n"
+    "                        let seen = there.get(i.dest.as_path()).copied().flatten();\n"
+    "                        crate::recent::info(i, cmd.remote, seen)\n"
+    "                    })\n"
+    "                    .collect();\n",
+)
+# no drive: nothing starts, nothing is added, and no folder is made on the SD card
+edit(
+    APP,
+    "    fn start(&mut self, id: u64, show: bool) {\n        let show = show && self.settings.show_progress;\n",
+    "    fn start(&mut self, id: u64, show: bool) {\n"
+    "        let show = show && self.settings.show_progress;\n"
+    "        // No drive for the downloads (they would fill the SD card): it says so and does not\n"
+    "        // start; a queue tries again later, so it goes on once the drive is back.\n"
+    "        if !crate::drive::allowed(self.settings.need_drive, &self.downloads) {\n"
+    "            let mut changed = false;\n"
+    "            if let Some(item) = self.item(id)\n"
+    "                && item.live.is_none()\n"
+    "            {\n"
+    "                changed = item.status != Status::Error;\n"
+    "                item.status = Status::Error;\n"
+    '                item.error = Some("The download drive is not connected.".to_owned());\n'
+    "            }\n"
+    "            self.failures.insert(id, (Instant::now(), 0));\n"
+    "            if changed {\n"
+    "                self.dirty = true;\n"
+    "            }\n"
+    "            return;\n"
+    "        }\n",
+)
+edit(
+    APP,
+    "        if let Err((code, error)) = add_checksum(&cmd) {\n            return fail(code, error);\n        }\n",
+    "        if !crate::drive::allowed(self.settings.need_drive, &self.downloads) {\n"
+    '            return fail("no-drive", "the download drive is not connected");\n'
+    "        }\n"
+    "        if let Err((code, error)) = add_checksum(&cmd) {\n            return fail(code, error);\n        }\n",
+)
+edit(
+    APP,
+    '                let probe = dir.join(format!(".mdm-write-test-{}", std::process::id()));\n',
+    "                if !crate::drive::allowed(self.settings.need_drive, &dir) {\n"
+    "                    return line(&ErrorAnswer {\n"
+    '                        error: "that folder is not on a drive".into(),\n'
+    '                        code: Some("folder-not-on-drive".into()),\n'
+    "                    });\n"
+    "                }\n"
+    '                let probe = dir.join(format!(".mdm-write-test-{}", std::process::id()));\n',
+)
+edit(
+    APP,
+    "        if chosen.is_absolute() && std::fs::create_dir_all(&chosen).is_ok() {\n",
+    "        // (With no drive in, the folder is kept as chosen but not made: it would be on the SD card.)\n"
+    "        if chosen.is_absolute()\n"
+    "            && (!crate::drive::allowed(self.settings.need_drive, &chosen)\n"
+    "                || std::fs::create_dir_all(&chosen).is_ok())\n"
+    "        {\n",
+)
+edit(
+    APP,
+    "        // One download after another, unless the page's choice says otherwise.\n",
+    "        crate::selfupdate::started(&self.rt);\n"
+    "        // One download after another, unless the page's choice says otherwise.\n",
+)
+edit(
+    APP,
+    "            // The page's speed limit for one download (`ids[0]`): `size` is KB/s, 0 is none.\n",
+    "            // Help: the version, and Update now (selfupdate.rs).\n"
+    "            if let Some(a) = cmd\n"
+    "                .action\n"
+    "                .as_deref()\n"
+    '                .filter(|a| *a == "about" || a.starts_with("update_"))\n'
+    "            {\n"
+    "                match a {\n"
+    '                    "update_check" => crate::selfupdate::check(&self.rt),\n'
+    '                    "update_apply" => crate::selfupdate::apply(&self.rt),\n'
+    "                    _ => {}\n"
+    "                }\n"
+    "                return line(&crate::selfupdate::status());\n"
+    "            }\n"
+    "            // The page's switch for downloads only going to a drive (`size`: 1 on, 0 off).\n"
+    '            if cmd.action.as_deref() == Some("set_need_drive") {\n'
+    "                self.settings.need_drive = cmd.size.unwrap_or(1) != 0;\n"
+    "                self.dirty = true;\n"
+    "                return line(&ipc::api::ActAnswer::default());\n"
+    "            }\n"
+    "            // The page's speed limit for one download (`ids[0]`): `size` is KB/s, 0 is none.\n",
+)
+edit(
+    HTTP,
+    '        .route("/api/relink", post(relink))\n',
+    '        .route("/api/relink", post(relink))\n'
+    '        .route("/api/about", get(about))\n'
+    '        .route("/api/update/check", post(update_check))\n'
+    '        .route("/api/update/apply", post(update_apply))\n'
+    '        .route("/api/update/status", get(update_status))\n'
+    '        .route("/api/drive", post(drive))\n',
+)
+edit(
+    HTTP,
+    "/// The device unpairs itself (the page's Forget this device).\n",
+    """/// Help: the version, and Update now (the app's selfupdate.rs answers).
+async fn update_ask(s: &State, action: &str) -> Response {
+    ask(
+        s,
+        mdm_ipc::Command {
+            action: Some(action.into()),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn about(s: S, _: Paired) -> Response {
+    update_ask(&s, "about").await
+}
+
+async fn update_check(s: S, _: Paired) -> Response {
+    update_ask(&s, "update_check").await
+}
+
+async fn update_apply(s: S, _: Paired) -> Response {
+    update_ask(&s, "update_apply").await
+}
+
+async fn update_status(s: S, _: Paired) -> Response {
+    update_ask(&s, "update_status").await
+}
+
+#[derive(Deserialize)]
+struct DriveBody {
+    /// Downloads only go to a drive.
+    on: bool,
+}
+
+async fn drive(s: S, _: Paired, axum::Json(b): axum::Json<DriveBody>) -> Response {
+    ask(
+        &s,
+        mdm_ipc::Command {
+            action: Some("set_need_drive".into()),
+            size: Some(u64::from(b.on)),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// The device unpairs itself (the page's Forget this device).
+""",
+)
+
+# ---- the image: the entry script (the program in the update folder when it is newer) -----------
+edit(
+    "Dockerfile",
+    "COPY --from=build /out/ /usr/local/bin/\n",
+    "COPY --from=build /out/ /usr/local/bin/\n"
+    "# The entry script, and the number of this build (the page's Help, Update now).\n"
+    "COPY mdm-entry.sh /usr/local/bin/mdm-entry.sh\n"
+    "COPY build-id.txt /usr/local/share/mdm-build\n"
+    "RUN chmod 0755 /usr/local/bin/mdm-entry.sh\n",
+)
+edit(
+    "Dockerfile",
+    'ENTRYPOINT ["misterdownloadmanager", "--headless"]',
+    'ENTRYPOINT ["/usr/local/bin/mdm-entry.sh", "--headless"]',
+)
+shutil.copyfile(here / "mdm-entry.sh", root / "mdm-entry.sh")
+(root / "build-id.txt").write_text(os.environ.get("BUILD_ID", "0").strip() + "\n", encoding="utf-8")
+print("wrote mdm-entry.sh and build-id.txt")
 
 # ---- resume: told only once the server has been asked for a part from the middle of the file,
 #      not from the first answer's `Accept-Ranges` or a 206 for the start (which prove nothing) ----
