@@ -305,7 +305,7 @@ function render() {
       li.querySelector('.remove').addEventListener('click', () => askRemove(li.dataset.id));
       li.querySelector('.limit').addEventListener('click', () => openLimit(li.dataset.id));
       li.querySelector('.sched-btn').addEventListener('click', () => openItemSchedule(li.dataset.id));
-      li.querySelector('.info-btn').addEventListener('click', (ev) => { ev.stopPropagation(); openInfo(li.dataset.id); });
+      li.querySelector('.item-info').addEventListener('click', (ev) => { ev.stopPropagation(); openInfo(li.dataset.id); });
       li.querySelector('.newlink').addEventListener('click', () => openRelink(li.dataset.id));
       const box = li.querySelector('.pick');
       box.addEventListener('change', () => {
@@ -346,7 +346,7 @@ function fillRow(li, x) {
   if (li.dataset.run !== run) li.dataset.run = run;
   // Every byte is in: the file is being written out and named; not "Downloading" any more.
   const finishing = !!x.finishing && x.status === 'Downloading';
-  setText(state, later ? T('Later download') : waits ? T('Scheduled') : gone ? T('File not found') : finishing ? T('Finishing...') : T(STATUS[x.status] || x.status));
+  setText(state, later ? T('Later download') : waits ? T('Scheduled') : gone ? '' : finishing ? T('Finishing...') : T(STATUS[x.status] || x.status));
   state.className = 'state s-' + (waits ? 'scheduled' : gone ? 'stopped' : finishing ? 'finishing' : x.status.toLowerCase());
   const when = li.querySelector('.sched');
   when.hidden = !waits || later;
@@ -383,7 +383,12 @@ function fillRow(li, x) {
   // A file: can it go on from where it stopped, or does a stop start it over?
   const resume = li.querySelector('.resume');
   const file = !x.kind && !done;
-  if (file && x.resumable === true) {
+  if (gone) {
+    // A finished file that was deleted from the drive: said next to its size.
+    resume.hidden = false;
+    resume.className = 'resume no';
+    setText(resume, T('File not found'));
+  } else if (file && x.resumable === true) {
     resume.hidden = false;
     resume.className = 'resume ok';
     setText(resume, T('Resume supported'));
@@ -416,6 +421,7 @@ function fillRow(li, x) {
   toggleBtn.querySelector('.pause').toggleAttribute('hidden', mode !== 'pause');
   toggleBtn.querySelector('.stop').toggleAttribute('hidden', mode !== 'stop');
   setText(li.querySelector('.remove-name'), T('Remove'));
+  setText(li.querySelector('.info-name'), T('Info'));
   // A download that stopped can go on with a new link of the same file.
   const link = li.querySelector('.newlink');
   link.hidden = !((x.status === 'Error' || x.status === 'Stopped') && !x.kind && !waits);
